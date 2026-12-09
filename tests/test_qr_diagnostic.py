@@ -35,16 +35,18 @@ def test_diagnostic_payload_and_result_records(qtbot, tmp_path, fps, policy):
     )
     window = harness["FountainWindow"](ur_type, message, args)
     qtbot.addWidget(window)
-    window.show()
     first_frames = []
     for attempt, outcome in enumerate(["complete", "failed", "timeout", "complete"]):
         if attempt:
             window._restart()
-        qtbot.waitUntil(lambda: window._started is not None)
-        first_frames.append(window._animation.shown.content)
-        assert window._animation.shown.image.width() == (
-            89 if window._grid_policy == "fixed" else 85
-        )
+        # The displayed signal captures the first frame even if the event loop
+        # advances the animation again before the test resumes.
+        with qtbot.waitSignal(window._animation.displayed) as displayed:
+            if not attempt:
+                window.show()
+        frame = displayed.args[0]
+        first_frames.append(frame.content)
+        assert frame.image.width() == (89 if window._grid_policy == "fixed" else 85)
         window._record(outcome)
         window._record(outcome)  # No duplicate completion on key repeat.
     assert first_frames == [first_frames[0]] * 4
