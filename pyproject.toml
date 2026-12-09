@@ -119,9 +119,8 @@ macos-build = [
 ]
 
 [tool.uv]
-# Supply-chain policy: never resolve a package version newer than ~1 week old.
-# A malicious/compromised fresh upload is usually caught + yanked within days,
-# so a one-week soak before adopting any release blunts that. uv evaluates this
+# Supply-chain policy: require registry releases to be at least three days old.
+# uv evaluates this
 # RELATIVE duration at resolution time, so it ROLLS automatically — no date to
 # maintain. Applies to every `uv lock` (incl. `--upgrade`).
 #
@@ -131,13 +130,13 @@ macos-build = [
 # version):
 #   uv lock --upgrade-package <pkg> --exclude-newer-package <pkg>=<recent-date>
 # That's how aiohttp sits on 3.14.1 here, ahead of the cutoff (6 CVEs fixed).
-exclude-newer = "1 week"
+exclude-newer = "3 days"
 
 [tool.uv.exclude-newer-package]
 # Emergency eMudhra distrust release; keep the age gate for all other packages.
 certifi = "2026-10-20T20:00:00Z"
 # ty is a fast-moving preview tool we run locally (never shipped) and track at
-# its latest; its pin is otherwise unsatisfiable under the 1-week cutoff.
+# its latest; its pin is otherwise unsatisfiable under the three-day cutoff.
 # Exempt it — effectively no cutoff for ty.
 ty = "2099-01-01T00:00:00Z"
 
