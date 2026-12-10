@@ -3,15 +3,18 @@ red/green line that probes a typed/pasted RPC before the user commits it."""
 
 from types import SimpleNamespace
 
-import qeth.chainlist as cl
-from qeth.chain_rpc_dialog import ChainRpcDialog
+from qeth.chain_rpc_dialog import ChainRpcDialog, _ChainlistLoader, _UrlProbeWorker
 
 
 def _dialog(qtbot, monkeypatch, rpc_url=""):
-    # Keep construction hermetic: the chainlist loader and the URL probe both
-    # go through qeth.chainlist, so stub it. Empty rpc_url → no probe on open.
-    monkeypatch.setattr(cl, "lookup", lambda cid: None)
-    monkeypatch.setattr(cl, "probe_rpc", lambda *a, **k: (True, 10.0, None))
+    # Keep construction hermetic: never start the chainlist loader or the URL
+    # probe (these tests call the handlers directly). Stubbing
+    # qeth.chainlist.lookup instead was a race: the threads import it when
+    # run() starts, and the loader is parented to the QApplication, so on a
+    # busy runner run() could start after teardown undid the stub and fetch
+    # chainid.network for real during a later test.
+    monkeypatch.setattr(_ChainlistLoader, "start", lambda self: None)
+    monkeypatch.setattr(_UrlProbeWorker, "start", lambda self: None)
     chain = SimpleNamespace(name="Ethereum", chain_id=1, rpc_url=rpc_url)
     dlg = ChainRpcDialog(chain)
     qtbot.addWidget(dlg)
@@ -81,3 +84,38 @@ def test_empty_url_hides_the_verdict(qtbot, monkeypatch):
     dlg.url_edit.setText("")
     dlg._kick_url_probe()
     assert dlg.url_status_lbl.isHidden()        # empty → collapsed, no stray gap
+
+
+def test_unreachable_says_why(qtbot, monkeypatch):
+    dlg = _dialog(qtbot, monkeypatch)
+    dlg._show_url_verdict("https://x", False, None,
+                          "TLS: unable to get local issuer certificate")
+    assert dlg.url_status_lbl.text() == (
+        "✗ Not reachable — TLS: unable to get local issuer certificate")
+
+
+def test_missing_registry_entry_is_not_overwritten(qtbot, monkeypatch):
+    """With nothing to probe, the loader still signals probing_done; that must
+    not replace 'no entry' with a misleading 'none reachable'."""
+    dlg = _dialog(qtbot, monkeypatch)
+    dlg._on_chainlist_loaded(None)
+    dlg._on_probing_done()
+    assert dlg.status_lbl.text().startswith("No chainlist entry for chain 1")
+
+
+def test_download_failure_is_reported(qtbot, monkeypatch):
+    dlg = _dialog(qtbot, monkeypatch)
+    dlg._on_chainlist_failed("timed out")
+    assert "Couldn't download the public endpoint list (timed out)" in (
+        dlg.status_lbl.text())
+
+
+def test_no_survivors_summarises_why(qtbot, monkeypatch):
+    dlg = _dialog(qtbot, monkeypatch)
+    dlg._on_probed("https://a", False, None, None, "timed out")
+    dlg._on_probed("https://b", False, None, None, "timed out")
+    dlg._on_probed("https://c", False, 30.0, None, "HTTP 403")
+    dlg._on_probing_done()
+    assert dlg.status_lbl.text() == (
+        "None of the 3 public endpoints answered (timed out ×2, HTTP 403 ×1). "
+        "Enter a URL manually above.")
