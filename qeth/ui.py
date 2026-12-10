@@ -6,7 +6,9 @@ and ``.plugins.wallets``. This module just orchestrates: instantiates
 the plugins, mounts them in two slots, wires cross-plugin signals,
 and handles geometry persistence."""
 
+import os
 import random
+from time import monotonic
 
 from PySide6.QtCore import (
     QByteArray, QEvent, QObject, QRect, QSize, Qt, QThread, QTimer,
@@ -32,6 +34,7 @@ from .plugins.transactions import SignTransactionDialog
 from .plugins.wallets import ACCOUNT_LABEL_ROLE, TREE_LABEL_ROLE
 
 if TYPE_CHECKING:
+    from .chains import Chain
     from .plugins.ens import EnsPlugin
     from .plugins.tokens import TokensPlugin
     from .plugins.transactions import TransactionsPlugin
@@ -58,7 +61,7 @@ from .alerts import warn
 from .hot_wallet import UNLOCKED
 from .signer_interaction import DialogInteraction
 from .signing import (
-    SignAndBroadcastWorker, Signer, SignerBridge, SignerError,
+    SignAndBroadcastWorker, Signer, SignerBridge, SignerError, SigningRequest,
     TronMessageSigningRequest, TronSignAndBroadcastWorker, TronSigningRequest,
     TronSignWorker, TronTypedDataSigningRequest,
 )
@@ -69,8 +72,8 @@ from .chains import EVM, FAMILIES, TRON
 def _apply_gear_icon(btn, tooltip: str) -> None:
     """Give a QToolButton a gear/settings look for a config-style control. Try
     the freedesktop gear names (which one renders varies across KDE / GNOME /
-    Adwaita / Breeze), and fall back to the U+2699 glyph rather than a generic
-    placeholder if none resolves."""
+    Adwaita / Breeze). Keep a text label so it remains clear without an icon."""
+    btn.setText(tooltip)
     icon = QIcon()
     for name in ("configure", "preferences-system", "applications-system",
                  "emblem-system", "system-run", "preferences-other"):
@@ -80,11 +83,6 @@ def _apply_gear_icon(btn, tooltip: str) -> None:
             break
     if not icon.isNull():
         btn.setIcon(icon)
-    else:
-        btn.setText("⚙")
-        f = btn.font()
-        f.setPointSizeF(f.pointSizeF() * 1.15)
-        btn.setFont(f)
     btn.setToolTip(tooltip)
     btn.setAutoRaise(True)
 
@@ -158,6 +156,7 @@ class MainWindow(QMainWindow):
         # alive). Plugins register workers via host.start_worker(...);
         # they self-evict via the ``finished`` signal.
         self._active_workers: set[QThread] = set()
+        self._shutting_down = False
         # On quit, join any still-running workers before Qt tears them down —
         # the same QThread-alive-on-destroy abort as above, but at shutdown: it
         # SIGABRTs, which on macOS pops a "closed unexpectedly" dialog on Ctrl+C.
@@ -383,40 +382,26 @@ class MainWindow(QMainWindow):
         approved = box.exec() == QMessageBox.StandardButton.Yes
         self.signer_bridge.resolve_chain(fut, approved)
 
-    def _build_chain_rpc_button(self):
-        """Little ⋯ button next to the chain combo: opens the
-        chain-RPC editor so the user can swap a rate-limited
-        endpoint for any chain without re-adding it. The dialog
-        offers manual paste OR a pick-from-chainlist.org list."""
+    def _build_settings_button(self):
+        """One labeled entry point for chain and application preferences."""
         from PySide6.QtWidgets import QToolButton
         btn = QToolButton()
-        _apply_gear_icon(btn, "Edit chain RPC")
-        btn.clicked.connect(self._on_edit_chain_rpc)
+        _apply_gear_icon(btn, "Settings")
+        btn.setText("&Settings")
+        btn.setAccessibleName("Settings")
+        btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        btn.clicked.connect(self.show_settings)
         return btn
 
-    def _build_plugins_gear(self):
-        """The config gear on the right slot's tab row: opens the plugin on/off
-        menu (the same one the tray offers). Restart-to-apply — toggling just
-        writes the store and nudges the user to relaunch."""
-        from PySide6.QtWidgets import QToolButton
-
-        from .plugin_toggle import build_plugin_toggle_menu
-        btn = QToolButton()
-        _apply_gear_icon(btn, "Enable or disable plugins")
-        btn.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
-        btn.setMenu(build_plugin_toggle_menu(
-            self.store, btn,
-            on_toggled=lambda pid, on: self.status_message(
-                "Restart qeth to apply plugin changes", 6000),
-        ))
-        return btn
-
-    def _on_edit_chain_rpc(self) -> None:
+    def show_settings(self) -> None:
         from .chain_rpc_dialog import ChainRpcDialog
         chain = self.store.current_chain()
         dlg = ChainRpcDialog(
             chain, parent=self,
             etherscan_api_key=self.store.etherscan_api_key or "",
+            chains=self.store.chains,
+            disabled_plugins=self.store.disabled_plugins,
+            notifications_enabled=self.store.notifications_enabled,
         )
         if dlg.exec() != QDialog.DialogCode.Accepted:
             return
@@ -425,11 +410,14 @@ class MainWindow(QMainWindow):
         # changed independently. A "refresh against new endpoint"
         # broadcast covers either change — both affect what the
         # right-slot plugins see on their next discovery.
-        new_url = dlg.rpc_url
-        url_changed = bool(
-            new_url and new_url != chain.rpc_url
-            and self.store.set_chain_rpc_url(chain.chain_id, new_url)
-        )
+        changed_chains = []
+        urls = dlg.rpc_urls
+        for c in self.store.chains:
+            new_url = urls.get(c.chain_id, "")
+            if (new_url and new_url != c.rpc_url
+                    and self.store.set_chain_rpc_url(c.chain_id, new_url)):
+                changed_chains.append(c)
+        url_changed = bool(changed_chains)
         key_changed = self.store.set_etherscan_api_key(dlg.etherscan_api_key)
         if url_changed:
             # Helios bakes the execution-rpc in at spawn, so a running sidecar
@@ -437,9 +425,12 @@ class MainWindow(QMainWindow):
             # the changed RPC, retires the old process and spawns a fresh one on
             # the new endpoint (no-op if the chain isn't Helios-supported).
             from .helios import prewarm as _helios_prewarm
-            _helios_prewarm(self.store.current_chain())
+            if chain in changed_chains:
+                _helios_prewarm(self.store.current_chain())
             self.status_message(
-                f"RPC for {chain.name} updated to {new_url}", 4000,
+                (f"RPC for {changed_chains[0].name} updated to {changed_chains[0].rpc_url}"
+                 if len(changed_chains) == 1
+                 else f"RPC URLs updated for {len(changed_chains)} chains"), 4000,
             )
             # A chain entry changed — chainsChanged carries the whole list,
             # so subscribers pick up the new endpoint's connected state.
@@ -454,6 +445,16 @@ class MainWindow(QMainWindow):
             )
         if url_changed or key_changed:
             self.right_slot.broadcast_chain_changed()
+        if dlg.notifications_enabled != self.store.notifications_enabled:
+            self.store.notifications_enabled = dlg.notifications_enabled
+            self.store.save()
+        plugins_changed = False
+        for pid, enabled in dlg.plugin_enabled.items():
+            if enabled != (pid not in self.store.disabled_plugins):
+                self.store.set_plugin_enabled(pid, enabled)
+                plugins_changed = True
+        if plugins_changed:
+            self.status_message("Restart qeth to apply plugin changes", 6000)
 
     def _build_central(self) -> None:
         self._splitter_outer = outer = QSplitter(Qt.Orientation.Horizontal)
@@ -467,15 +468,12 @@ class MainWindow(QMainWindow):
         # Mount each enabled plugin into its slot, in manifest order.
         for m in sorted(self._manifests.values(), key=lambda m: m.order):
             slots[m.slot].add_plugin(self.plugins[m.id], self)
-        # Config gear on the right slot's tab row (right-aligned) — the
-        # in-window twin of the tray "Plugins" toggle.
-        self.right_slot.set_corner_widget(self._build_plugins_gear())
+        self.settings_btn = self._build_settings_button()
+        self.right_slot.set_corner_widget(self.settings_btn)
         outer.addWidget(self.left_slot)
 
         self.chain_combo = self._build_chain_combo()
         self.right_slot.add_shared_widget(self.chain_combo)
-        self.chain_rpc_btn = self._build_chain_rpc_button()
-        self.right_slot.add_shared_widget(self.chain_rpc_btn)
         # The chain selector is meaningless on the ENS tab — ENS lives only on
         # Ethereum mainnet, so the plugin pins to chain 1 regardless of the
         # selected network. Hide it there (showing it just invites a switch
@@ -754,22 +752,28 @@ class MainWindow(QMainWindow):
 
     def start_worker(self, worker: QThread) -> QThread:
         """Track a worker so Python doesn't GC it while running."""
+        if self._shutting_down:
+            return worker
         self._active_workers.add(worker)
         worker.finished.connect(lambda w=worker: self._active_workers.discard(w))
         worker.finished.connect(worker.deleteLater)
         worker.start()
         return worker
 
-    # Total wall-clock budget for joining in-flight workers at quit. Workers run
-    # concurrently, so this bounds the SLOWEST one, not their sum; they do
-    # timeout-bounded network I/O, so most finish well inside it.
     _SHUTDOWN_JOIN_S = 5.0
 
     def _join_workers(self) -> None:
-        """Wait (bounded) for in-flight background workers on quit so none is
-        still running when Qt destroys its QThread — that aborts (SIGABRT). They
-        self-evict via ``finished``, but at quit there's no event loop left to
-        run that, so we join explicitly here."""
+        """Stop workers cooperatively and bound the wait before Qt teardown."""
+        self._shutting_down = True
+        # Signing workers can be blocked on callbacks queued to this thread.
+        # Release them before joining, while the GUI can still close widgets.
+        for interaction in self.findChildren(DialogInteraction):
+            interaction.cancel()
+        for worker in list(self._active_workers):
+            try:
+                worker.requestInterruption()
+            except RuntimeError:
+                pass          # C++ object already gone
         # Silence every mounted plugin's long-lived poll timers / ws watchers
         # first, so nothing kicks a fresh worker while we drain the in-flight
         # ones. (Iterating self.plugins means a new plugin is covered for free.)
@@ -778,17 +782,27 @@ class MainWindow(QMainWindow):
                 plugin.shutdown()
             except RuntimeError:
                 pass          # C++ side already gone
-        import time as _t
-        deadline = _t.monotonic() + self._SHUTDOWN_JOIN_S
-        for w in list(self._active_workers):
-            remaining = deadline - _t.monotonic()
-            if remaining <= 0:
-                break
+        deadline = monotonic() + self._SHUTDOWN_JOIN_S
+        stuck = False
+        for worker in list(self._active_workers):
             try:
-                if w.isRunning():
-                    w.wait(int(remaining * 1000))
+                if worker.isRunning():
+                    worker.wait(max(0, int((deadline - monotonic()) * 1000)))
+                    stuck |= worker.isRunning()
             except RuntimeError:
                 pass          # C++ object already gone — nothing to join
+        if stuck:
+            # Qt aborts when it destroys a running QThread. Plugin shutdown
+            # above has already drained the transaction cache.
+            try:
+                if self.rpc is not None:
+                    self.rpc.stop()
+            finally:
+                try:
+                    from .helios import stop_for_exit
+                    stop_for_exit()
+                finally:
+                    os._exit(0)
 
     def set_tray(self, tray) -> None:
         """Adopt the tray controller (the desktop-notification sink). Called
@@ -1363,7 +1377,8 @@ class MainWindow(QMainWindow):
         interaction = DialogInteraction(dialog, title="Signing Transaction")
         signing_path = self._signing_path_for(signing_key, finalised.from_addr)
         signer, progress_text = self._pick_signer_for(
-            dialog, finalised.from_addr, interaction, path=signing_path)
+            dialog, finalised.from_addr, interaction, path=signing_path,
+            tx=(finalised, chain))
         if signer is None:
             return
         if not signer.can_sign(finalised.from_addr):
@@ -1409,7 +1424,8 @@ class MainWindow(QMainWindow):
 
     def _pick_signer_for(
         self, dialog, address: str, interaction, path: str | None = None,
-        family: str = EVM,
+        family: str = EVM, tx: "tuple[SigningRequest, Chain] | None" = None,
+        message: object = None,
     ) -> tuple[Signer | None, str]:
         """Pick a Signer for the account's ``source`` via the signer REGISTRY
         (``qeth.signers``). The plugin drives ``interaction`` for any up-front
@@ -1419,7 +1435,10 @@ class MainWindow(QMainWindow):
         the connected default's remembered record is used. Returns
         ``(signer, progress_text)``, or ``(None, None)`` if the user cancelled
         the prompt or the source has no signer (shows the "no signer" warning
-        in that case)."""
+        in that case). With ``tx`` (the request + chain about to be signed),
+        the progress text is the backend's per-transaction one — a Ledger
+        says what its screen will show; with ``message`` (a message request),
+        its per-message one."""
         acct = self.store.account_for_signing(address, path, family=family)
         source = acct.get("source") if acct else None
         from .signers import signer_for_source
@@ -1436,6 +1455,10 @@ class MainWindow(QMainWindow):
         signer = plugin.make_signer(self.store, account=acct, ui=interaction)
         if signer is None:
             return None, ""   # user cancelled the unlock prompt
+        if tx is not None:
+            return signer, plugin.tx_progress_text(*tx)
+        if message is not None:
+            return signer, plugin.message_progress_text(message)
         return signer, plugin.progress_text
 
     def _launch_message_sign(self, req, fut, family: str = EVM) -> None:
@@ -1473,7 +1496,7 @@ class MainWindow(QMainWindow):
         from .signing import SignMessageWorker
         interaction = DialogInteraction(dialog, title="Signing Message")
         signer, progress_text = self._pick_signer_for(
-            dialog, req.from_addr, interaction, family=family,
+            dialog, req.from_addr, interaction, family=family, message=req,
         )
         if signer is None:
             return
@@ -1673,13 +1696,12 @@ class MainWindow(QMainWindow):
         return self.wallets_plugin.act_remove
 
     def _on_right_plugin_changed(self, plugin) -> None:
-        """Hide the shared chain controls on tabs where a network choice is
+        """Hide the chain selector on tabs where a network choice is
         meaningless (manifest ``hides_chain_selector`` — the ENS tab, which is
         mainnet-only)."""
         m = self._manifest_for(plugin)
         show = not (m is not None and m.hides_chain_selector)
         self.chain_combo.setVisible(show)
-        self.chain_rpc_btn.setVisible(show)
 
     def _manifest_for(self, plugin) -> "PluginManifest | None":
         """The manifest of a mounted plugin instance, or None."""
