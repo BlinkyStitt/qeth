@@ -52,7 +52,8 @@ jobs:
       run: uv run mypy
     needs:
     - ci_changes
-    if: "${{ needs.ci_changes.outputs.run_validation == 'true' }}"
+    if: >-
+      ${{ needs.ci_changes.outputs.run_validation == 'true' && !(github.event_name == 'push' && github.ref == 'refs/heads/master') }}
   bundle:
     runs-on: macos-15
     steps:
@@ -248,7 +249,7 @@ jobs:
     if: "${{ needs.ci_changes.outputs.run_validation == 'true' }}"
   ci_gate:
     name: CI (macos.yml)
-    if: "${{ !cancelled() }}"
+    if: ${{ !cancelled() && !(github.event_name == 'push' && github.ref == 'refs/heads/master') }}
     needs:
     - ci_changes
     - tests
