@@ -32,6 +32,10 @@ Layout:
 from __future__ import annotations
 
 import logging
+# Module level, not inside _batch_seed: on Python 3.15 a function-local
+# `from concurrent.futures import ThreadPoolExecutor` returns an unresolved
+# lazy object once PySide6 is loaded (see qeth/__init__.py); a module global
+# is resolved on use.
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
