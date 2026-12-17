@@ -1,5 +1,7 @@
 """The settings button and tray entry open one shared, staged settings dialog."""
 
+import sys
+
 import pytest
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QDialog, QDialogButtonBox, QSystemTrayIcon, QToolButton
@@ -109,7 +111,8 @@ def test_tray_settings_opens_same_window(mainwindow, qapp, monkeypatch):
     tray = _TrayController(qapp, mainwindow)
     monkeypatch.setattr(tray, "_show", lambda: calls.append("show"))
     actions = [a for a in tray.tray.contextMenu().actions() if not a.isSeparator()]
-    assert [a.text() for a in actions] == ["Show", "Hide", "Settings", "Exit"]
+    hide_label = "Minimize" if sys.platform == "darwin" else "Hide"
+    assert [a.text() for a in actions] == ["Show", hide_label, "Settings", "Exit"]
     actions[2].trigger()
     assert calls == ["show", "settings"]
     tray.deleteLater()

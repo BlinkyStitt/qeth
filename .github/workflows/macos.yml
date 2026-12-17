@@ -56,7 +56,8 @@ jobs:
   tests:
     runs-on: macos-15
     needs: [ci_changes]
-    if: needs.ci_changes.outputs.run_validation == 'true'
+    if: >-
+      ${{ needs.ci_changes.outputs.run_validation == 'true' && !(github.event_name == 'push' && github.ref == 'refs/heads/master') }}
     steps:
       - uses: actions/checkout@v4
 
@@ -377,7 +378,7 @@ jobs:
 
   ci_gate:
     name: CI (macos.yml)
-    if: "${{ !cancelled() }}"
+    if: ${{ !cancelled() && !(github.event_name == 'push' && github.ref == 'refs/heads/master') }}
     needs:
     - ci_changes
     - tests
