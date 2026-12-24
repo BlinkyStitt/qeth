@@ -56,7 +56,7 @@ jobs:
       # offscreen font database at %WINDIR%\Fonts). Network- and browser-marked
       # tests are deselected by the addopts default.
       - name: Test suite
-        run: uv run pytest -q
+        run: uv run pytest -x -q
 
       # Informational: the same static checks the suite already gates on, run
       # standalone so a failure reads as "lint/types" rather than a test id.

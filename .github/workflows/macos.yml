@@ -87,13 +87,13 @@ jobs:
       # no display is needed. Network- and browser-marked tests are deselected
       # by the addopts default.
       - name: Test suite
-        run: uv run pytest -q
+        run: uv run pytest -x -q
 
       - name: Test native Cocoa behavior
         env:
           QT_QPA_PLATFORM: cocoa
         run: |
-          uv run --locked pytest -q \
+          uv run --locked pytest -x -q \
             'tests/test_dialog.py::test_chain_rpc_dialog_fields_span_the_dialog_on_mac[cocoa]' \
             tests/test_ui_plugins.py::TestEventPreviewTab::test_expected_fee_field_grows_for_async_value \
             tests/test_signer_shutdown.py
