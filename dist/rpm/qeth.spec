@@ -39,7 +39,6 @@ BuildRequires:  python3-pydantic
 BuildRequires:  python3-aiohttp
 BuildRequires:  python3-requests
 BuildRequires:  python3-cytoolz
-BuildRequires:  python3-pillow
 BuildRequires:  python3-eth-hash
 BuildRequires:  python3-eth-account
 BuildRequires:  python3-eth-abi
@@ -49,7 +48,7 @@ BuildRequires:  python3-ckzg
 # QR air-gapped signer decode stack (the [qr] extra): CBOR + the zxing-cpp QR
 # reader. Fedora ships both, so pip vendors nothing extra for it.
 BuildRequires:  python3-cbor2
-BuildRequires:  python3-zxing-cpp
+BuildRequires:  python3-zxing-cpp >= 2.3
 # Trezor signer (the [trezor] extra): trezorlib talks USB through python-libusb1,
 # which dlopens the system libusb-1.0.
 BuildRequires:  libusb1
@@ -61,7 +60,6 @@ Requires:       python3-pydantic
 Requires:       python3-aiohttp
 Requires:       python3-requests
 Requires:       python3-cytoolz
-Requires:       python3-pillow
 Requires:       python3-eth-hash
 Requires:       python3-eth-account
 Requires:       python3-eth-abi
@@ -74,7 +72,7 @@ Requires:       python3-ckzg
 # gstreamer media plugins, which pull libavcodec) is a guaranteed, documented
 # dependency — the QR scanner's live camera must always work.
 Requires:       python3-cbor2
-Requires:       python3-zxing-cpp
+Requires:       python3-zxing-cpp >= 2.3
 Requires:       qt6-qtmultimedia
 # Trezor signer: python-libusb1 (vendored with trezorlib) dlopens libusb-1.0.
 Requires:       libusb1

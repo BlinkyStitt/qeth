@@ -7,8 +7,8 @@ import io
 import pytest
 import segno
 from cbor2 import CBORTag, dumps
-from PIL import Image
 from PySide6.QtCore import QObject, Signal
+from PySide6.QtGui import QImage
 from PySide6.QtWidgets import QDialog, QLabel
 
 from qeth.qr import ur
@@ -24,15 +24,16 @@ def test_decode_qr_reads_what_segno_wrote():
     urs = _signature_ur()
     buf = io.BytesIO()
     segno.make(urs.upper(), error="l").save(buf, kind="png", scale=5)
-    buf.seek(0)
-    decoded = decode_qr(Image.open(buf))
+    decoded = decode_qr(QImage.fromData(buf.getvalue()))
     # QR alphanumeric preserves the uppercased UR; ur.decode lowercases it back.
     assert decoded == urs.upper()
     assert ur.decode(decoded)[0] == "eth-signature"
 
 
 def test_decode_qr_returns_none_on_a_blank_image():
-    assert decode_qr(Image.new("RGB", (64, 64), "white")) is None
+    blank = QImage(65, 64, QImage.Format.Format_Grayscale8)
+    blank.fill(255)
+    assert decode_qr(blank) is None
 
 
 def test_decode_qr_from_grayscale_qimage(qtbot):
@@ -274,7 +275,11 @@ def test_repeated_fragment_cycles_all_masks_without_changing_its_ur(qtbot):
         dlg._animation.timer.stop()
         shown = _qimage_to_gray(dlg._qr_label.grab().toImage())
         assert decode_qr(shown) == frame.upper()
-        pictures.append(shown.tobytes())
+        pixels = shown.constBits()
+        stride = shown.bytesPerLine()
+        pictures.append(b"".join(
+            pixels[y:y + shown.width()] for y in range(0, shown.sizeInBytes(), stride)
+        ))
     assert len(set(pictures[:8])) == 8
     assert pictures[8] == pictures[0]
 
