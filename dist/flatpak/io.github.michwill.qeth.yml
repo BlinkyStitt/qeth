@@ -77,7 +77,7 @@ modules:
       # at the uv.lock versions, for the extras the export was made with:
       # [simulate] = pure-Python py-evm fork engine (previews on simV1-less
       # RPCs; Helios-verified previews when a helios binary is on the host).
-      # [qr] = the air-gapped QR signer decode stack (cbor2 + zxing-cpp + Pillow).
+      # [qr] = the air-gapped QR signer decode stack (cbor2 + zxing-cpp).
       # [trezor] = trezorlib (Trezor hardware wallets); its libusb-1.0 comes from
       # the org.kde.Platform runtime, USB access from --device=all.
       # PySide6 is NOT a dependency here — it is provided by the BaseApp

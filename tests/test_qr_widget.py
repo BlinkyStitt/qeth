@@ -5,11 +5,29 @@ import math
 
 import pytest
 import segno
-from PIL import Image, ImageChops
+from PySide6.QtGui import QImage, QPainter
 
 from qeth.qr.multipart import frame_source
 from qeth.qr_scan import _qimage_to_gray, decode_qr
 from qeth.qr_widget import QRWidget
+
+
+def _pixels(image: QImage) -> bytes:
+    stride = image.bytesPerLine()
+    data = image.constBits()
+    return b"".join(data[y:y + image.width()] for y in range(0, image.sizeInBytes(), stride))
+
+
+def _centered_symbol(symbol: QImage, frame: QImage) -> QImage:
+    expected = QImage(frame.size(), QImage.Format.Format_Grayscale8)
+    expected.fill(255)
+    with QPainter(expected) as painter:
+        painter.drawImage(
+            (frame.width() - symbol.width()) // 2,
+            (frame.height() - symbol.height()) // 2,
+            symbol,
+        )
+    return expected
 
 
 @pytest.mark.parametrize("size", [(240, 320), (900, 700), (533, 411)])
@@ -25,26 +43,18 @@ def test_display_has_uniform_modules_full_border_and_exact_payload(
     widget.show()
     displayed = _qimage_to_gray(widget.grab().toImage())
     assert decode_qr(displayed) == content
-    assert {value for count, value in displayed.getcolors()} == {0, 255}
+    assert set(_pixels(displayed)) == {0, 255}
 
     # Compare every pixel against an independent, integer-scaled Segno render.
     # This catches uneven modules, a cropped quiet zone, smoothing and off-center
     # drawing. The same test runs under QT_SCALE_FACTOR=1, 1.5 and 2.
     qr = segno.make_qr(content, error="l")
     module_count = qr.symbol_size()[0]
-    scale = min(displayed.size) // module_count
+    scale = min(displayed.width(), displayed.height()) // module_count
     buf = io.BytesIO()
     qr.save(buf, kind="png", scale=scale, border=4)
-    symbol = Image.open(buf).convert("L")
-    expected = Image.new("L", displayed.size, 255)
-    expected.paste(
-        symbol,
-        (
-            (displayed.width - symbol.width) // 2,
-            (displayed.height - symbol.height) // 2,
-        ),
-    )
-    assert ImageChops.difference(displayed, expected).getbbox() is None
+    symbol = QImage.fromData(buf.getvalue())
+    assert displayed == _centered_symbol(symbol, displayed)
 
 
 
@@ -63,21 +73,13 @@ def test_fill_leaves_a_white_margin_with_uniform_modules(qtbot, size):
 
     qr = segno.make_qr(content, error="l")
     module_count = qr.symbol_size()[0]
-    scale = int(min(displayed.size) * 0.75) // module_count
+    scale = int(min(displayed.width(), displayed.height()) * 0.75) // module_count
     assert scale >= 1
     buf = io.BytesIO()
     qr.save(buf, kind="png", scale=scale, border=4)
-    symbol = Image.open(buf).convert("L")
-    assert symbol.width <= min(displayed.size) * 0.75
-    expected = Image.new("L", displayed.size, 255)
-    expected.paste(
-        symbol,
-        (
-            (displayed.width - symbol.width) // 2,
-            (displayed.height - symbol.height) // 2,
-        ),
-    )
-    assert ImageChops.difference(displayed, expected).getbbox() is None
+    symbol = QImage.fromData(buf.getvalue())
+    assert symbol.width() <= min(displayed.width(), displayed.height()) * 0.75
+    assert displayed == _centered_symbol(symbol, displayed)
 
 
 def test_fill_gives_way_before_the_code_stops_fitting(qtbot):
@@ -135,8 +137,8 @@ def test_mask_variants_preserve_payload_and_grid(qtbot):
         widget.set_content(content, error="l", version=16, mask_shift=shift)
         shown = _qimage_to_gray(widget.grab().toImage())
         assert decode_qr(shown) == content
-        assert {value for count, value in shown.getcolors()} == {0, 255}
-        patterns.add(shown.tobytes())
+        assert set(_pixels(shown)) == {0, 255}
+        patterns.add(_pixels(shown))
     assert len(patterns) == 8
 
 

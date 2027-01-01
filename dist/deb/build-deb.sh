@@ -44,7 +44,7 @@ fi
 #    [simulate] = the pure-Python py-evm fork engine: event previews on RPCs
 #    without eth_simulateV1, and Helios-verified previews when the user has
 #    a helios binary installed. [qr] = the air-gapped QR signer decode stack
-#    (cbor2 + zxing-cpp reader + Pillow), vendored as PyPI wheels.
+#    (cbor2 + zxing-cpp reader), vendored as PyPI wheels.
 DEPS="$(mktemp -d)/venv"
 "$PY" -m venv "$DEPS"
 "$DEPS/bin/$PY" -m pip install -q --upgrade pip

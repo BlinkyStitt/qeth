@@ -99,7 +99,7 @@ TOOLS="$WORK/build-tools"
 # The pinned set covers [bundled,simulate,qr,trezor]:
 # [simulate] = pure-Python py-evm fork engine (previews on simV1-less RPCs;
 # Helios-verified previews when a helios binary is on the host).
-# [qr] = the air-gapped QR signer decode stack (cbor2 + zxing-cpp + Pillow),
+# [qr] = the air-gapped QR signer decode stack (cbor2 + zxing-cpp),
 # from manylinux wheels — pairs with the QtMultimedia camera kept in 3b.
 # --require-hashes also makes pip refuse any dependency missing from the file.
 PYTHONPATH="$TOOLS" "$PY" -m pip install --no-cache-dir --prefix="$APPDIR/usr/python" \

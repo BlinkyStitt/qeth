@@ -83,7 +83,7 @@ frame = ["cryptography>=42"]
 # not a PyPI dep; a distro package for system installs, bundled in the PyPI
 # PySide6 the flatpak/appimage use). See docs/signers-qr.md. Install with:
 #   uv pip install -e '.[qr]'
-qr = ["cbor2>=5.4", "zxing-cpp>=2", "Pillow>=10"]
+qr = ["cbor2>=5.4", "zxing-cpp>=2.3"]
 # Trezor hardware-wallet signer (qeth/trezor.py). trezorlib is SatoshiLabs' own
 # library (LGPL-3.0); it talks USB via libusb1 (the system libusb-1.0) and brings
 # a heavy tree (cryptography, construct, noiseprotocol for THP, mnemonic libs),
@@ -108,8 +108,7 @@ dev = [
     "cryptography>=42",
     # The qr extra, mirrored so the BC-UR / EIP-4527 codec + QR-decode tests run.
     "cbor2>=5.4",
-    "zxing-cpp>=2",
-    "Pillow>=10",
+    "zxing-cpp>=2.3",
     # The trezor extra, mirrored so the Trezor signer tests import real trezorlib.
     "trezor>=0.20.2",
 ]
@@ -395,9 +394,8 @@ known_first_party = ["qeth_connector"]
 [tool.deptry.package_module_name_map]
 py-evm = ["eth"]
 web3 = ["web3", "ens"]
-# zxing-cpp's import name drops the hyphen; Pillow imports as PIL.
+# zxing-cpp's import name drops the hyphen.
 zxing-cpp = ["zxingcpp"]
-Pillow = ["PIL"]
 trezor = ["trezorlib"]
 hidapi = ["hid"]
 

@@ -28,31 +28,38 @@ import sys
 from typing import Any
 
 from PySide6.QtCore import QObject, Signal
+from PySide6.QtGui import QImage
 
 
 def decode_qr(image: Any) -> str | None:
-    """First QR payload found in ``image`` (a PIL image or ndarray), or ``None``.
+    """First QR payload found in a QImage or decoder-compatible buffer.
     Restricted to the QR format — we never scan other symbologies, so zxing-cpp
     doesn't waste each frame attempting every barcode type. Loaded lazily; it's
     only needed when actually scanning."""
     import zxingcpp
+    if isinstance(image, QImage):
+        if image.isNull():
+            return None
+        image = _qimage_to_gray(image)
+        width, height, stride = image.width(), image.height(), image.bytesPerLine()
+        pixels = image.constBits()
+        if stride != width:
+            # The decoder's buffer protocol needs tightly packed rows.
+            rows = (pixels[y:y + width] for y in range(0, height * stride, stride))
+            pixels = memoryview(b"".join(rows))
+        image_buffer = pixels.cast("B", shape=(height, width))
+    else:
+        image_buffer = image
     for result in zxingcpp.read_barcodes(
-            image, formats=zxingcpp.BarcodeFormat.QRCode):
+            image_buffer, formats=zxingcpp.BarcodeFormat.QRCode):
         if result.text:
             return str(result.text)
     return None
 
 
-def _qimage_to_gray(image: Any) -> Any:
-    """A ``QImage`` → a single-channel luminance PIL image for the decoder.
-    Grayscale is exactly what zxing binarizes, so this skips the RGB round-trip
-    (~3× less data than RGB888). Honours the padded row stride."""
-    from PIL import Image
-    from PySide6.QtGui import QImage
-    gray = image.convertToFormat(QImage.Format.Format_Grayscale8)
-    width, height, stride = gray.width(), gray.height(), gray.bytesPerLine()
-    buf = bytes(gray.constBits())[: height * stride]
-    return Image.frombuffer("L", (width, height), buf, "raw", "L", stride, 1)
+def _qimage_to_gray(image: QImage) -> QImage:
+    """Convert a frame to the single-channel luminance the decoder uses."""
+    return image.convertToFormat(QImage.Format.Format_Grayscale8)
 
 
 def _pick_video_format(device: Any) -> Any | None:
@@ -94,7 +101,7 @@ class _DecodeWorker(QObject):
     def decode(self, image: Any) -> None:      # runs on the worker thread
         text = None
         try:
-            text = decode_qr(_qimage_to_gray(image))
+            text = decode_qr(image)
         except Exception:
             text = None            # a bad frame must not kill the scan loop
         if text:

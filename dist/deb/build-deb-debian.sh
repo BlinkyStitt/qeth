@@ -57,7 +57,7 @@ echo ">> qeth $VERSION  $TARGET build ($DISTRO, python $PYVER)  (venv: $VENV  ou
 #    NOT request, so pip never pulls it — it comes from the system at runtime.
 #    [simulate] = the pure-Python py-evm fork engine (event previews on RPCs
 #    without eth_simulateV1, + Helios-verified previews). [qr] = the air-gapped
-#    QR signer decode stack (cbor2 + zxing-cpp reader + Pillow).
+#    QR signer decode stack (cbor2 + zxing-cpp reader).
 "$PY" -m venv "$VENV"
 "$VENV/bin/python" -m pip install -q --upgrade pip
 "$VENV/bin/python" -m pip install --no-warn-script-location --no-compile "$REPO[simulate,qr,trezor]"
