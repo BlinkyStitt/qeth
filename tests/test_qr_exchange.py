@@ -275,7 +275,11 @@ def test_repeated_fragment_cycles_all_masks_without_changing_its_ur(qtbot):
         dlg._animation.timer.stop()
         shown = _qimage_to_gray(dlg._qr_label.grab().toImage())
         assert decode_qr(shown) == frame.upper()
-        pictures.append(bytes(shown.constBits()))
+        pixels = shown.constBits()
+        stride = shown.bytesPerLine()
+        pictures.append(b"".join(
+            pixels[y:y + shown.width()] for y in range(0, shown.sizeInBytes(), stride)
+        ))
     assert len(set(pictures[:8])) == 8
     assert pictures[8] == pictures[0]
 
